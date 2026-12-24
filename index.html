@@ -437,10 +437,10 @@
   <p class="credits reveal">张杰 ·《明天过后》<br /><span class="latin">2008 · 词 葛佳慧 · 曲 梁伟丰</span></p>
   <div class="player reveal">
     <div class="frame">
-      <iframe title="张杰《明天过后》— 网易云音乐播放器" src="https://music.163.com/outchain/player?type=2&amp;id=191248&amp;auto=0&amp;height=66" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" scrolling="no"></iframe>
+      <iframe id="songPlayer" title="张杰《明天过后》— 网易云音乐播放器" src="https://music.163.com/outchain/player?type=2&amp;id=191248&amp;auto=1&amp;height=66" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" scrolling="no"></iframe>
     </div>
   </div>
-  <p class="fallback reveal">点播放，听我们的歌 · 播放不了？<a href="https://y.qq.com/n/ryqq_v2/songDetail/004Eiwhc3TSX8E" target="_blank" rel="noopener">去 QQ 音乐听 →</a></p>
+  <p class="fallback reveal"><span id="musicHint">轻点页面任意处，音乐响起</span> · 播放不了？<a href="https://y.qq.com/n/ryqq_v2/songDetail/004Eiwhc3TSX8E" target="_blank" rel="noopener">去 QQ 音乐听 →</a></p>
 </section>
 
 <section class="finale reveal">
@@ -541,6 +541,45 @@
     if (e.key === "ArrowLeft") show(idx - 1);
     if (e.key === "ArrowRight") show(idx + 1);
   });
+
+  // our song: browsers block sound autoplay before any interaction, so the
+  // player loads with auto=1 and is reloaded into that URL on the visitor's
+  // first tap / click / keypress anywhere (scroll gets one earlier try, but
+  // does not use up the tap, since scroll alone may not unlock sound).
+  // Inside WeChat, WeixinJSBridgeReady is the sanctioned autoplay unlock.
+  var player = document.getElementById("songPlayer"),
+      hint = document.getElementById("musicHint"),
+      MUSIC_URL = "https://music.163.com/outchain/player?type=2&id=191248&auto=1&height=66",
+      musicStarted = false, scrollTried = false;
+  function reloadPlayer(){ if (player) player.src = MUSIC_URL; }
+  function startMusic(){
+    if (musicStarted) return;
+    musicStarted = true;
+    reloadPlayer();
+    if (hint) hint.textContent = "我们的歌";
+    ["pointerdown", "touchstart", "click", "keydown"].forEach(function(t){
+      document.removeEventListener(t, startMusic, true);
+    });
+    window.removeEventListener("scroll", onFirstScroll);
+  }
+  function onFirstScroll(){
+    if (musicStarted || scrollTried) return;
+    scrollTried = true;
+    reloadPlayer();
+  }
+  ["pointerdown", "touchstart", "click", "keydown"].forEach(function(t){
+    document.addEventListener(t, startMusic, true);
+  });
+  window.addEventListener("scroll", onFirstScroll, {passive: true});
+  function wechatAutoplay(){
+    if (window.WeixinJSBridge && WeixinJSBridge.invoke) {
+      WeixinJSBridge.invoke("getNetworkType", {}, function(){ startMusic(); });
+    } else {
+      startMusic();
+    }
+  }
+  if (typeof window.WeixinJSBridge === "object") wechatAutoplay();
+  else document.addEventListener("WeixinJSBridgeReady", wechatAutoplay, false);
 
   // send-a-heart
   var btn = document.getElementById("heartBtn"), countEl = document.getElementById("heartCount"), count = 0;
