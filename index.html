@@ -229,8 +229,19 @@
   .song .credits .latin{letter-spacing:.22em}
   .player{max-width:560px; margin:2.6rem auto 0; background:var(--mat); border:1px solid var(--line);
     box-shadow:var(--shadow); padding:clamp(12px,2.4vw,18px)}
-  .player .frame{height:86px; background:var(--bg2); overflow:hidden}
-  .player iframe{display:block; width:100%; height:86px; border:0}
+  .play-btn{display:flex; align-items:center; gap:1.1rem; width:100%; min-height:86px;
+    padding:.9rem 1.2rem; background:var(--bg2); border:1px solid var(--line);
+    color:var(--ink); text-align:left; transition:border-color .25s ease,background .25s ease}
+  .play-btn:hover{border-color:var(--rose-soft)}
+  .play-btn:focus-visible{outline:2px solid var(--rose); outline-offset:3px}
+  .play-icon{flex:none; width:58px; height:58px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--rose); color:#fff; font-size:1.25rem; line-height:1;
+    box-shadow:0 10px 26px color-mix(in srgb,var(--rose) 38%,transparent)}
+  .play-btn[aria-pressed="true"] .play-icon{font-size:.95rem; letter-spacing:.14em; text-indent:.14em}
+  .play-text{display:flex; flex-direction:column; gap:.4rem; min-width:0}
+  .play-title{font-size:1.32rem; font-weight:600; letter-spacing:.2em; line-height:1.2}
+  .play-sub{color:var(--muted); font-size:.84rem; letter-spacing:.22em; line-height:1.5}
   .song .fallback{margin-top:1.4rem; font-size:.88rem; letter-spacing:.18em; color:var(--muted)}
   .song .fallback a{color:var(--rose-soft); text-decoration:none; border-bottom:1px solid var(--line); padding-bottom:2px}
   .song .fallback a:hover{color:var(--rose)}
@@ -436,9 +447,14 @@
   <p class="lyric hand reveal">「是否爱上一个人，<br /><span class="hl">不问明天过后</span>。」</p>
   <p class="credits reveal">张杰 ·《明天过后》<br /><span class="latin">2008 · 词 葛佳慧 · 曲 梁伟丰</span></p>
   <div class="player reveal">
-    <div class="frame">
-      <iframe id="songPlayer" title="张杰《明天过后》— 网易云音乐播放器" src="https://music.163.com/outchain/player?type=2&amp;id=191248&amp;auto=1&amp;height=66" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" scrolling="no"></iframe>
-    </div>
+    <audio id="songAudio" src="https://music.163.com/song/media/outer/url?id=191248.mp3" loop preload="auto"></audio>
+    <button class="play-btn" id="playBtn" type="button" aria-label="播放《明天过后》" aria-pressed="false">
+      <span class="play-icon" id="playIcon" aria-hidden="true">▶</span>
+      <span class="play-text">
+        <span class="play-title">明天过后</span>
+        <span class="play-sub" id="playState">张杰 · 点击播放</span>
+      </span>
+    </button>
   </div>
   <p class="fallback reveal"><span id="musicHint">轻点页面任意处，音乐响起</span> · 播放不了？<a href="https://y.qq.com/n/ryqq_v2/songDetail/004Eiwhc3TSX8E" target="_blank" rel="noopener">去 QQ 音乐听 →</a></p>
 </section>
@@ -542,35 +558,72 @@
     if (e.key === "ArrowRight") show(idx + 1);
   });
 
-  // our song: browsers block sound autoplay before any interaction, so the
-  // player loads with auto=1 and is reloaded into that URL on the visitor's
-  // first tap / click / keypress anywhere (scroll gets one earlier try, but
-  // does not use up the tap, since scroll alone may not unlock sound).
-  // Inside WeChat, WeixinJSBridgeReady is the sanctioned autoplay unlock.
-  var player = document.getElementById("songPlayer"),
+  // our song: native <audio> (works from a local file too). Browsers block
+  // sound autoplay before any interaction, so playback starts on the
+  // visitor's first tap / click / keypress anywhere on the page; the big
+  // button toggles play/pause after that. Inside WeChat, WeixinJSBridgeReady
+  // is the sanctioned autoplay unlock, so it starts on open there.
+  var audio = document.getElementById("songAudio"),
+      playBtn = document.getElementById("playBtn"),
+      playIcon = document.getElementById("playIcon"),
+      playState = document.getElementById("playState"),
       hint = document.getElementById("musicHint"),
-      MUSIC_URL = "https://music.163.com/outchain/player?type=2&id=191248&auto=1&height=66",
-      musicStarted = false, scrollTried = false;
-  function reloadPlayer(){ if (player) player.src = MUSIC_URL; }
-  function startMusic(){
+      musicStarted = false, userPaused = false;
+  function syncPlayUI(){
+    if (!audio || !playBtn) return;
+    var playing = !audio.paused;
+    playIcon.textContent = playing ? "❚❚" : "▶";
+    playState.textContent = playing ? "张杰 · 正在播放，点击暂停" : "张杰 · 点击播放";
+    playBtn.setAttribute("aria-pressed", playing ? "true" : "false");
+    playBtn.setAttribute("aria-label", playing ? "暂停《明天过后》" : "播放《明天过后》");
+    if (playing && hint) hint.textContent = "我们的歌";
+  }
+  function playMusic(){
+    if (!audio) return;
+    var p = audio.play();
+    if (p && p.catch) p.catch(function(){
+      // Playback was refused (e.g. no interaction yet): re-arm the
+      // first-tap starter so the next tap tries again — unless the
+      // visitor just paused on purpose, which also rejects play().
+      if (userPaused) return;
+      musicStarted = false;
+      addStartListeners();
+    });
+  }
+  function startMusic(e){
     if (musicStarted) return;
+    // Taps on the play button itself are handled by its toggle below,
+    // so the same tap does not both start and pause the song.
+    if (e && e.target && playBtn && playBtn.contains(e.target)) return;
     musicStarted = true;
-    reloadPlayer();
-    if (hint) hint.textContent = "我们的歌";
+    removeStartListeners();
+    playMusic();
+  }
+  function addStartListeners(){
+    ["pointerdown", "touchstart", "click", "keydown"].forEach(function(t){
+      document.addEventListener(t, startMusic, true);
+    });
+  }
+  function removeStartListeners(){
     ["pointerdown", "touchstart", "click", "keydown"].forEach(function(t){
       document.removeEventListener(t, startMusic, true);
     });
-    window.removeEventListener("scroll", onFirstScroll);
   }
-  function onFirstScroll(){
-    if (musicStarted || scrollTried) return;
-    scrollTried = true;
-    reloadPlayer();
+  if (audio && playBtn){
+    addStartListeners();
+    playBtn.addEventListener("click", function(){
+      musicStarted = true;
+      removeStartListeners();
+      if (audio.paused){ userPaused = false; playMusic(); }
+      else { userPaused = true; audio.pause(); }
+    });
+    audio.addEventListener("play", syncPlayUI);
+    audio.addEventListener("pause", syncPlayUI);
+    audio.addEventListener("error", function(){
+      playState.textContent = "张杰 · 这里暂时放不了，试试下方 QQ 音乐";
+    }, true);
+    syncPlayUI();
   }
-  ["pointerdown", "touchstart", "click", "keydown"].forEach(function(t){
-    document.addEventListener(t, startMusic, true);
-  });
-  window.addEventListener("scroll", onFirstScroll, {passive: true});
   function wechatAutoplay(){
     if (window.WeixinJSBridge && WeixinJSBridge.invoke) {
       WeixinJSBridge.invoke("getNetworkType", {}, function(){ startMusic(); });
